@@ -1,0 +1,7 @@
+# ONE-TIME SETUP — the sandbox config. Version-control this file.
+# Apply with: ant beta:environments create < reviewer.environment.yaml --transform id -r
+name: parrotinsight-nightly-env
+config:
+  type: cloud
+  networking:
+    type: unrestricted   # needs GitHub, package managers (for build/test), and web_search

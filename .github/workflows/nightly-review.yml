@@ -1,0 +1,82 @@
+# Fires at 2:00 AM America/New_York year-round (DST-aware).
+# Place at .github/workflows/nightly-review.yml in a repo and add the secrets below.
+#
+# GitHub Actions cron is UTC and ignores DST, so no single cron hits local 2 AM all year.
+# We schedule BOTH candidate UTC hours and let the `gate` job run the review only when it
+# is actually 02:00 in New York — so exactly one of the two fires each night.
+name: Nightly Code Review
+
+on:
+  schedule:
+    - cron: "0 6 * * *"   # 02:00 EDT (summer, UTC-4)
+    - cron: "0 7 * * *"   # 02:00 EST (winter, UTC-5)
+  workflow_dispatch: {}   # manual trigger for testing (always runs)
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"            # manual test — always proceed
+          elif [ "$(TZ=America/New_York date +%H)" = "02" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"            # it's 2 AM in New York
+          else
+            echo "Local NY hour is $(TZ=America/New_York date +%H), not 02 — skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  review:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install anthropic
+
+      # The agent clones, fixes, and pushes a branch per repo; the report + branch name
+      # land under reports/.
+      - name: Run review (agent pushes branches)
+        run: python nightly-reviewer/run_nightly.py   # adjust path to where this file lives
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AGENT_ID:          ${{ secrets.AGENT_ID }}
+          ENVIRONMENT_ID:    ${{ secrets.ENVIRONMENT_ID }}
+          # PAT for clone/push — must NOT be named GITHUB_TOKEN (that name is reserved
+          # and auto-overwritten by Actions with a repo-scoped token).
+          GH_REPO_TOKEN:     ${{ secrets.REVIEW_GITHUB_PAT }}
+
+      # Open a PR for each repo the agent pushed a branch to. `--fill` derives the title
+      # and body from the branch's commits; omitting --base uses the repo's default branch.
+      - name: Open pull requests
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.REVIEW_GITHUB_PAT }}   # needs Pull requests: Read & write
+        run: |
+          BRANCH=$(cat reports/branch_name.txt)
+          for repo in keacast-ai-agent cashflow-backend-api cashflow-frontend; do
+            full="Parrot-Insight-LLC/$repo"
+            if gh api "repos/$full/branches/$BRANCH" >/dev/null 2>&1; then
+              echo "Opening PR for $full ($BRANCH)"
+              gh pr create --repo "$full" --head "$BRANCH" --fill \
+                || echo "PR for $full may already exist — skipping"
+            else
+              echo "No $BRANCH on $full (no fixes) — skipping"
+            fi
+          done
+
+      # Email delivery is intentionally omitted (delivery = PR + build artifact only).
+      # To add it later, set SMTP_SERVER/SMTP_PORT/MAIL_USERNAME/MAIL_PASSWORD secrets
+      # and restore a dawidd6/action-send-mail step here.
+
+      - uses: actions/upload-artifact@v4   # keep the report as a build artifact
+        if: always()
+        with:
+          name: nightly-review-report
+          path: reports/
