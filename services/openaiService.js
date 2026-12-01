@@ -2,6 +2,7 @@
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
+const { azureChatTimeoutMs } = require('./keaRequestBudget');
 
 const functionSchemas = JSON.parse(
   fs.readFileSync(path.join(__dirname, '../tools/keacast_functions_schemas.json'), 'utf8')
@@ -79,15 +80,23 @@ async function callAOAI(body, { deployment, timeout, requestId } = {}) {
       max_tokens: body.max_tokens,
     }));
 
+    // Every Azure call is time-bounded. An explicit per-call `timeout` wins;
+    // otherwise fall back to the shared azureChatTimeoutMs() default (env
+    // KEA_CHAT_AZURE_TIMEOUT_MS, 25s). Without a default, legacy callers that
+    // omit `timeout` (summarize, categorize, shopping-suggest, price-assist)
+    // could hang indefinitely on a slow upstream and exhaust sockets/threads.
+    const effectiveTimeout = (typeof timeout === 'number' && timeout > 0)
+      ? timeout
+      : azureChatTimeoutMs();
+
     const res = await axios.post(url, body, {
       headers: {
         'api-key': process.env.AZURE_OPENAI_API_KEY,
         'Content-Type': 'application/json'
       },
-      // axios honors `timeout` (ms). Without this, callers passing
-      // `timeout: 10000` were silently ignored — the value just got
-      // spread into the request body and Azure dropped it.
-      ...(typeof timeout === 'number' && timeout > 0 ? { timeout } : {})
+      // axios honors `timeout` (ms). Applied unconditionally now so no call
+      // is unbounded; an explicit positive `timeout` arg still overrides.
+      timeout: effectiveTimeout
     });
 
     console.log('Azure OpenAI response status:', res.status);
