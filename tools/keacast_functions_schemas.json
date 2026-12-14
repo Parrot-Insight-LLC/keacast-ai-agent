@@ -1,0 +1,606 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "getUserAccounts",
+      "description": "Fetch bank accounts for a user with pagination support to prevent memory issues.",
+      "parameters": {
+        "type": "object",
+        "properties": { 
+          "page": { "type": "integer", "description": "Page number for pagination (default: 1)" },
+          "limit": { "type": "integer", "description": "Number of accounts per page (default: 20, max: 100)" }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": { 
+      "name": "getUserAccountData",
+      "description": "Fetch account data for a user",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "body": { "type": "object" }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "getUserTransactions",
+      "description": "Retrieve transactions for a user account in a date window with pagination support to prevent memory issues.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "accountId": { "type": "string" },
+          "startDate": { "type": "string" },
+          "endDate": { "type": "string" },
+          "page": { "type": "integer", "description": "Page number for pagination (default: 1)" },
+          "limit": { "type": "integer", "description": "Number of transactions per page (default: 50, max: 200)" }
+        },
+        "required": ["accountId"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "getRecurringForecasts",
+      "description": "Get recurring/forecast transactions for an account with pagination support to prevent memory issues.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "accountId": { "type": "string" },
+          "page": { "type": "integer", "description": "Page number for pagination (default: 1)" },
+          "limit": { "type": "integer", "description": "Number of forecasts per page (default: 25, max: 100)" }
+        },
+        "required": ["accountId"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "getUpcomingTransactions",
+      "description": "Get upcoming transactions for an account over a date range with pagination support to prevent memory issues.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "accountId": { "type": "string" },
+          "startDate": { "type": "string" },
+          "endDate": { "type": "string" },
+          "forecastType": { "type": "string" },
+          "page": { "type": "integer", "description": "Page number for pagination (default: 1)" },
+          "limit": { "type": "integer", "description": "Number of transactions per page (default: 30, max: 100)" }
+        },
+        "required": ["accountId", "startDate", "endDate"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "getTransactionSummary",
+      "description": "Get transaction summary statistics without loading full transaction data to prevent memory issues.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "accountId": { "type": "string" },
+          "startDate": { "type": "string" },
+          "endDate": { "type": "string" }
+        },
+        "required": ["accountId"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "getSelectedKeacastAccounts",
+      "description": "Get the selected Keacast accounts for a user.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+            "body": { "type": "object", "description": "The body" },
+            "currentDate": { "type": "string", "description": "The current date", "enum": ["YYYY-MM-DD"] },
+            "forecastType": { "type": "string", "description": "The forecast type", "enum": ["F", "A", "RF"] },
+            "recentStart": { "type": "string", "description": "The recent start date", "enum": ["YYYY-MM-DD"] },
+            "recentEnd": { "type": "string", "description": "The recent end date", "enum": ["YYYY-MM-DD"] },
+            "page": { "type": "string", "description": "The page", "enum": ["layout"] },
+            "position": { "type": "integer", "description": "The position", "enum": [0] },
+            "selectedAccounts": { "type": "array", "description": "The selected accounts" , "enum": ["accountid"] },
+            "upcomingEnd": { "type": "string", "description": "The upcoming end date", "enum": ["YYYY-MM-DD"] }
+        },
+        "required": ["body", "currentDate", "forecastType", "recentStart", "recentEnd", "page", "position", "selectedAccounts", "upcomingEnd"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "createTransaction",
+      "description": "Create a forecasted income or expense on the user's currently selected account. Estimation happens at PROPOSE time only: estimate any value you weren't given (title, category, date, frequency) from the conversation, account context, and the user's similar/recurring/recent transactions — but you MUST always supply a concrete non-zero amount and an explicit type. CRITICAL: this tool writes real data, so do NOT call it until you have shown the user the full proposed transaction (title, type, amount, start date, frequency if recurring) and they have EXPLICITLY confirmed (call confirmTransaction first when they do). On the confirmation turn, copy the EXACT values from your proposal message — same amount, same date, same category, same title; never re-estimate them (a mismatched amount is refused). On the turn the user first asks, DO NOT call this — propose the estimated details and ask them to confirm or adjust; only call it after they say yes. Pass amount as a positive number and set type ('expense' or 'income'); the system applies the correct sign. Recurrence is controlled ONLY by frequency (e.g. 'every month' => 28-31, 'weekly' => 7); omitted frequency means one-time. Omitted fields default: start=today, end=start for one-time or start+1 year for recurring, category/title/description from context, time=12:00. Always warn about any resulting negative forecasted balances.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Short name, e.g. 'Rent' or 'Paycheck'. Estimate from context if not stated."
+          },
+          "type": {
+            "type": "string",
+            "enum": ["expense", "income"],
+            "description": "expense for money spent, income for money received. Estimate from context if not stated."
+          },
+          "amount": {
+            "type": "number",
+            "description": "Positive magnitude of the transaction; the system signs it based on type. Estimate from similar/recurring transactions if the user didn't give one."
+          },
+          "category": {
+            "type": "string",
+            "description": "Best-fit category. Defaults if omitted."
+          },
+          "description": {
+            "type": "string",
+            "description": "Optional details. Defaults to the title."
+          },
+          "start": {
+            "type": "string",
+            "description": "Date it occurs/starts (YYYY-MM-DD or ISO). Defaults to today."
+          },
+          "end": {
+            "type": "string",
+            "description": "Recurring only: when recurrence stops (YYYY-MM-DD or ISO). Defaults to start+1 year."
+          },
+          "time": {
+            "type": "string",
+            "description": "Time of day HH:mm. Defaults to 12:00."
+          },
+          "frequency": {
+            "type": "number",
+            "description": "Recurrence code: 1=Daily, 2=Once (default), 7=Weekly, 14=Bi-Weekly, 15/16=Semi-Monthly, 28-31=Monthly, 60=Bi-Monthly, 91=Quarterly, 182-183=Semi-Annually, 365-366=Annually."
+          },
+          "merchant_name": {
+            "type": "string",
+            "description": "Merchant, if known."
+          },
+          "location": {
+            "type": "string",
+            "description": "Optional location."
+          }
+        },
+        "required": ["amount", "type"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "proposeSimulationAdd",
+      "description": "SIMULATION (what-if) tool — stage a HYPOTHETICAL new income or expense in the user's simulation overlay. This does NOT write any data; the user sees the change on their calendar with projected balances and commits or discards it themselves. Use this instead of createTransaction whenever the user is in Simulation Mode or asks a hypothetical/what-if question (e.g. 'what if I added a $500/month savings transfer?'). No confirmation turn is needed — propose immediately with your best estimates for any missing fields, exactly like createTransaction's estimation rules (amount as a positive number, type expense/income, frequency codes, start defaults to today).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "Short name, e.g. 'Rent' or 'Paycheck'. Estimate from context if not stated." },
+          "type": { "type": "string", "enum": ["expense", "income"], "description": "expense for money spent, income for money received." },
+          "amount": { "type": "number", "description": "Positive magnitude; the system signs it based on type. Estimate if not stated." },
+          "category": { "type": "string", "description": "Best-fit category from the user's available categories." },
+          "description": { "type": "string", "description": "Optional details. Defaults to the title." },
+          "start": { "type": "string", "description": "Date it occurs/starts (YYYY-MM-DD or ISO). Defaults to today." },
+          "end": { "type": "string", "description": "Recurring only: when recurrence stops. Defaults to start+1 year." },
+          "time": { "type": "string", "description": "Time of day HH:mm. Defaults to 12:00." },
+          "frequency": { "type": "number", "description": "Recurrence code: 1=Daily, 2=Once (default), 7=Weekly, 14=Bi-Weekly, 15/16=Semi-Monthly, 28-31=Monthly, 60=Bi-Monthly, 91=Quarterly, 182-183=Semi-Annually, 365-366=Annually." },
+          "merchant_name": { "type": "string", "description": "Merchant, if known." }
+        },
+        "required": ["amount", "type"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "proposeSimulationModify",
+      "description": "SIMULATION (what-if) tool — stage a HYPOTHETICAL change to an EXISTING forecasted transaction (by transactionid) in the user's simulation overlay. Does NOT write any data and needs NO confirmation turn — the user reviews the change on their calendar and commits or discards it. Use instead of updateTransaction whenever the user is in Simulation Mode or asks a what-if about changing an existing forecast (e.g. 'what if my rent went up to $2000?'). Set scope to 'group' to change every occurrence of a recurring forecast, 'groupfrom' to change this and future occurrences, or 'single' (default) for just this one. Only forecasted transactions (forecast_type F/RF) can be simulated.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "transactionid": { "type": "number", "description": "The id of the existing forecasted transaction to change." },
+          "groupid": { "type": "string", "description": "The recurring group id, when changing a recurring forecast's group." },
+          "scope": { "type": "string", "enum": ["single", "group", "groupfrom"], "description": "single=this occurrence only (default), group=every occurrence, groupfrom=this and future occurrences." },
+          "title": { "type": "string" },
+          "type": { "type": "string", "enum": ["expense", "income"] },
+          "amount": { "type": "number", "description": "Positive magnitude; system applies sign from type." },
+          "category": { "type": "string" },
+          "description": { "type": "string" },
+          "start": { "type": "string", "description": "New date (YYYY-MM-DD or ISO)." },
+          "end": { "type": "string", "description": "Recurring only: new end of the recurrence." },
+          "time": { "type": "string", "description": "HH:mm." },
+          "frequency": { "type": "number", "description": "New recurrence code (see proposeSimulationAdd)." },
+          "merchant_name": { "type": "string" }
+        },
+        "required": ["transactionid"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "proposeSimulationRemove",
+      "description": "SIMULATION (what-if) tool — stage a HYPOTHETICAL removal of an EXISTING forecasted transaction (by transactionid) in the user's simulation overlay. Does NOT delete any data and needs NO confirmation turn — the user reviews the removal on their calendar and commits or discards it. Use instead of deleteTransaction whenever the user is in Simulation Mode or asks a what-if about dropping a forecast (e.g. 'what if I cancelled my gym membership?'). Set scope to 'group' to remove every occurrence of a recurring forecast, 'groupfrom' to remove this and future occurrences, or 'single' (default) for just this one. Only forecasted transactions (forecast_type F/RF) can be simulated.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "transactionid": { "type": "number", "description": "The id of the existing forecasted transaction to remove." },
+          "groupid": { "type": "string", "description": "The recurring group id, when removing a recurring forecast's group." },
+          "scope": { "type": "string", "enum": ["single", "group", "groupfrom"], "description": "single=this occurrence only (default), group=every occurrence, groupfrom=this and future occurrences." }
+        },
+        "required": ["transactionid"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "confirmTransaction",
+      "description": "NON-WRITING signal that the user's LATEST message confirms the transaction you proposed on a PRIOR turn (e.g. 'yes', 'go ahead', 'add it', 'looks good', 'yes but make it $45'). Call this FIRST on the confirmation turn, then immediately call createTransaction (or updateTransaction) with the confirmed draft values. If the user confirmed but also adjusted a value ('yes, make it $45 instead'), call updateDraftTransaction with the adjusted value BEFORE calling this. Do NOT call this when the user is still deciding, asking a question, or describing a brand-new transaction.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "note": { "type": "string", "description": "Optional: one short phrase quoting what the user said that constitutes the confirmation." }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "updateDraftTransaction",
+      "description": "NON-WRITING scratchpad for slot-filling. Record or refine the fields of a transaction the user is PLANNING as details emerge across the conversation (a planned purchase, an estimated amount, a target month). Only record values that came from THIS conversation. This does NOT create or change any real data — it only updates the assistant's working draft so the user never has to repeat themselves. Call it whenever a new detail appears. Set pendingConfirmation=true ONLY when you have just proposed a complete, concrete transaction (single amount) and are asking the user to confirm on their next message. Do NOT use this for savings goals — use updateDraftGoal instead.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "intent": { "type": "string", "description": "Short label for what the user is planning, e.g. 'weekly gas budget'. Do not use the example values as the intent, but rather the actual intent of the user." },
+          "title": { "type": "string", "description": "Short name for the transaction." },
+          "type": { "type": "string", "enum": ["expense", "income"], "description": "expense for money spent, income for money received." },
+          "amount": { "type": "number", "description": "Positive magnitude; a SINGLE concrete estimate, never a range." },
+          "category": { "type": "string", "description": "Best-fit category." },
+          "description": { "type": "string" },
+          "start": { "type": "string", "description": "YYYY-MM-DD or ISO date it occurs/starts." },
+          "frequency": { "type": "number", "description": "Recurrence code: 2=Once (default), 7=Weekly, 14=Bi-Weekly, 28-31=Monthly, 365=Annually." },
+          "merchant_name": { "type": "string" },
+          "transactionid": { "type": "number", "description": "Only when staging an edit to an EXISTING transaction (for updateTransaction)." },
+          "pendingConfirmation": { "type": "boolean", "description": "Set true ONLY when you have proposed a complete concrete transaction and are awaiting the user's yes/no." }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "updateDraftGoal",
+      "description": "NON-WRITING scratchpad for a savings GOAL the user is planning. Record or refine title, target_amount, end_date, frequency, start_date, category, and per-contribution amount from previewGoalCadence. This does NOT create or change any real data. Set pendingConfirmation=true ONLY when you have just proposed a complete goal and are asking the user to confirm on their next message. Do NOT use updateDraftTransaction for goals.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "intent": { "type": "string", "description": "Short label for the goal plan, e.g. 'emergency fund'." },
+          "title": { "type": "string", "description": "Short goal name." },
+          "target_amount": { "type": "number", "description": "Total amount to save (positive)." },
+          "start_date": { "type": "string", "description": "First contribution date (YYYY-MM-DD)." },
+          "end_date": { "type": "string", "description": "Deadline (YYYY-MM-DD)." },
+          "frequency": { "type": "string", "description": "Contribution cadence code (same as previewGoalCadence / createGoal)." },
+          "category": { "type": "string" },
+          "description": { "type": "string" },
+          "amount_per_row": { "type": "number", "description": "Per-contribution amount from previewGoalCadence." },
+          "goalid": { "type": "number", "description": "Only when staging an edit/delete of an EXISTING goal." },
+          "pendingConfirmation": { "type": "boolean", "description": "Set true ONLY when you have proposed a complete goal and are awaiting the user's yes/no." }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "getGoals",
+      "description": "Fetch the user's savings goals on the selected account, with derived progress: target_amount, accumulated_amount, remaining_amount, progress_pct, days_remaining, next_contribution, expected_by_now, and on_track (whether accumulated savings match what the schedule expects by today). Use this whenever the user asks about a goal, their savings progress, or when giving financial-planning advice that should account for money already earmarked toward goals. Report the derived numbers as-is — do not recompute them.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "previewGoalCadence",
+      "description": "NON-WRITING savings-plan calculator. Given a target amount, a date window, and a contribution frequency, returns exactly how much the user must set aside per contribution and on which dates (occurrences, amount_per_row, dates). Use it to answer questions like 'how much per paycheck to save $3000 by December?' with real math instead of estimating, and to preview a plan BEFORE proposing createGoal. Always sanity-check the per-contribution amount against the user's upcoming forecasted balances and warn if it would cause a negative balance.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "target_amount": { "type": "number", "description": "Total amount the user wants to save (positive)." },
+          "start_date": { "type": "string", "description": "First contribution date (YYYY-MM-DD). Defaults to today." },
+          "end_date": { "type": "string", "description": "Deadline to reach the target (YYYY-MM-DD)." },
+          "frequency": { "type": "string", "enum": ["1", "7", "14", "15", "28", "29", "30", "31", "60", "91", "182", "365"], "description": "Contribution cadence: '1' daily, '7' weekly, '14' bi-weekly, '15' semi-monthly (1st & 15th), '28'-'31' monthly anchored to start_date's day, '60' bi-monthly, '91' quarterly, '182' semi-annual, '365' annual." }
+        },
+        "required": ["target_amount", "end_date", "frequency"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "createGoal",
+      "description": "Create a REAL savings goal on the user's selected account. The system schedules the contributions between start_date and end_date at the given frequency, and they appear on the user's calendar as forecasted set-asides. This writes real data: you MUST first propose the full goal (title, target amount, deadline, cadence and the per-contribution amount from previewGoalCadence), stage it via updateDraftGoal with pendingConfirmation:true, and get the user's explicit confirmation on a later turn (call confirmTransaction first when they confirm). Goals are savings-style only. Before proposing, verify the per-contribution amount doesn't push the user's forecasted balances negative — warn them if it would.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "Short goal name, e.g. 'Vacation fund' or 'Emergency fund'." },
+          "target_amount": { "type": "number", "description": "Total amount to save (positive)." },
+          "category": { "type": "string", "description": "Category label for the goal. Defaults to 'Savings'." },
+          "description": { "type": "string", "description": "Optional details about what the goal is for." },
+          "start_date": { "type": "string", "description": "First contribution date (YYYY-MM-DD). Defaults to today." },
+          "end_date": { "type": "string", "description": "Deadline to reach the target (YYYY-MM-DD)." },
+          "frequency": { "type": "string", "enum": ["1", "7", "14", "15", "28", "29", "30", "31", "60", "91", "182", "365"], "description": "Contribution cadence (same codes as previewGoalCadence)." }
+        },
+        "required": ["title", "target_amount", "end_date", "frequency"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "updateGoal",
+      "description": "Update an EXISTING savings goal by goalid (change its target, deadline, cadence, or name). Writes real data — propose the change, stage it via updateDraftGoal with pendingConfirmation:true, and get the user's explicit confirmation on a later turn first (call confirmTransaction when they confirm). Changing target/frequency/dates automatically redistributes the remaining unlocked future contributions. Find the goalid via getGoals.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "goalid": { "type": "number", "description": "The id of the goal to update." },
+          "title": { "type": "string" },
+          "category": { "type": "string" },
+          "description": { "type": "string" },
+          "target_amount": { "type": "number", "description": "New total target (positive)." },
+          "start_date": { "type": "string", "description": "YYYY-MM-DD." },
+          "end_date": { "type": "string", "description": "New deadline (YYYY-MM-DD)." },
+          "frequency": { "type": "string", "enum": ["1", "7", "14", "15", "28", "29", "30", "31", "60", "91", "182", "365"], "description": "New contribution cadence." }
+        },
+        "required": ["goalid"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "deleteGoal",
+      "description": "Delete an EXISTING savings goal by goalid (removes its scheduled future contributions from the calendar). Destructive — propose which goal, stage via updateDraftGoal with pendingConfirmation:true, and confirm with the user on a later turn before calling (call confirmTransaction when they confirm). Find the goalid via getGoals.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "goalid": { "type": "number", "description": "The id of the goal to delete." }
+        },
+        "required": ["goalid"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "rememberFact",
+      "description": "Persist a DURABLE fact about the user for future conversations (a savings goal, a planned project and its estimated cost, income cadence, risk tolerance, a stated preference). Only save what the user actually stated or clearly implied — never guesses, and never transient chit-chat. Prefer a short stable mem_key so re-saving updates the same fact.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mem_key": { "type": "string", "description": "Short stable key, e.g. 'goal:emergency_fund' or 'plan:home_repair'." },
+          "mem_value": { "type": "string", "description": "Concise fact text worth remembering long-term." },
+          "kind": { "type": "string", "enum": ["profile", "preference", "fact", "episodic"], "description": "Category of memory. Defaults to 'fact'." },
+          "importance": { "type": "integer", "description": "1-10; higher means more important to retain." },
+          "accountScoped": { "type": "boolean", "description": "true if the fact is specific to the currently selected account; omit/false for user-level facts." }
+        },
+        "required": ["mem_key", "mem_value"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "recallFacts",
+      "description": "Retrieve durable facts previously saved about the user (most important/recent first). Use only when you need more of the user's saved context than is already shown in the LONG-TERM MEMORY block.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "limit": { "type": "integer", "description": "Max facts to return (default 12)." }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "updateTransaction",
+      "description": "Update an EXISTING forecasted transaction by transactionid (e.g. change its amount, date, title, category, or frequency). Writes real data, so you MUST first propose the change and get the user's explicit confirmation on a LATER turn before calling this (enforced in code). Only forecasted transactions (forecast_type 'F'/'RF') can be updated. Pass amount as a positive number and set type; the system applies the sign.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "transactionid": { "type": "number", "description": "The id of the transaction to update." },
+          "title": { "type": "string" },
+          "type": { "type": "string", "enum": ["expense", "income"] },
+          "amount": { "type": "number", "description": "Positive magnitude; system applies sign from type." },
+          "category": { "type": "string" },
+          "description": { "type": "string" },
+          "start": { "type": "string", "description": "YYYY-MM-DD or ISO." },
+          "end": { "type": "string", "description": "Recurring only: when recurrence stops." },
+          "time": { "type": "string", "description": "HH:mm." },
+          "frequency": { "type": "number", "description": "Recurrence code (see createTransaction)." },
+          "merchant_name": { "type": "string" }
+        },
+        "required": ["transactionid"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "suggestShoppingItemOptions",
+      "description": "NON-WRITING Smart Price Assist for shopping-list items. Given an item name (e.g. 'Milk'), returns 3-5 realistic purchase options across major retailers (store, brand, product, size, estimatedPrice, confidence), a normalized item name, a suggested tax category/taxability, and a flag when the user's own estimate looks unrealistic. Prices are ESTIMATES, never live prices, and are NEVER applied automatically — the user chooses an option or keeps their manual estimate. Use when the user asks what an item costs or wants price suggestions for a shopping list.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "itemName": { "type": "string", "description": "The shopping item as the user typed it, e.g. 'milk' or 'paper towels'." },
+          "quantity": { "type": "number", "description": "How many the user plans to buy (default 1)." },
+          "region": {
+            "type": "object",
+            "description": "Shopper location for regional pricing, when known.",
+            "properties": {
+              "state": { "type": "string", "description": "Two-letter US state code." },
+              "zip": { "type": "string" },
+              "city": { "type": "string" }
+            }
+          },
+          "userEstimate": { "type": "number", "description": "The user's current unit-price estimate, to sanity-check for unrealistic values." }
+        },
+        "required": ["itemName"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "getFocusedEntityDetails",
+      "description": "READ tool: fetch fuller details for the on-screen focused entity (or last uiReferent) when ON-SCREEN CONTEXT lacks a field the user asked about (e.g. frequency, description, goal progress). Prefer the snapshot first — only call this when a needed detail is missing. Do NOT use this to invent UI state. Supports type transaction|goal|day.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["transaction", "goal", "day"],
+            "description": "Entity kind. Defaults to transaction when id is provided."
+          },
+          "id": {
+            "type": "string",
+            "description": "transactionid or goalid from focusedEntity / uiReferent."
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD for type=day, or to help locate a transaction."
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "openTransactionSearch",
+      "description": "NON-WRITING UI action: opens the Keacast transaction search panel on the user's screen, optionally pre-filled with a search term and optional YYYY-MM-DD date bounds that run immediately. Use when the user asks you to open search or to find/look up/show/list/pull up transactions IN THE APP (e.g. 'search for my Uber transactions', 'open search', 'pull up my Netflix charges', 'show me Walmart transactions last month'). Do NOT use this to answer analytical questions such as 'how much did I spend' or 'what did X cost' — those must be answered from GROUNDED EVIDENCE. The chat window minimizes and the search results appear front and center. This does NOT return transaction data to you — when YOU need the data to answer a question, use GROUNDED EVIDENCE or the read tools. After calling this, tell the user briefly that the search is opening; do not invent result counts or amounts. Never pass an account id.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "search_term": { "type": "string", "description": "Text to pre-fill and run in the search box (merchant name, transaction title, category, amount, etc.). Omit to just open the empty search panel." },
+          "startDate": { "type": "string", "description": "Optional inclusive period start in YYYY-MM-DD. Resolve relative periods (last month, June) before calling." },
+          "endDate": { "type": "string", "description": "Optional inclusive period end in YYYY-MM-DD. Resolve relative periods (last month, June) before calling." }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "openCalendarDay",
+      "description": "NON-WRITING UI action: navigates to the calendar and opens the day-detail popup for a specific date. Use when the user asks to show/open/go to a calendar day IN THE APP (e.g. 'show me July 23 on my calendar', 'open that day'). This returns NO transaction data — briefly tell the user the day is opening; do not invent balances or charges.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "date": { "type": "string", "description": "Calendar day to open in YYYY-MM-DD form." }
+        },
+        "required": ["date"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "highlightTransaction",
+      "description": "NON-WRITING UI action: opens the calendar day for a transaction and focuses/highlights that transaction in the day popup. Use when the user asks to open/show a specific charge IN THE APP (e.g. 'open that Uber charge', 'show me transaction 123'). Prefer the focusedEntity / last uiReferent id and date when the user says 'that'/'it'. This returns NO data — briefly tell the user it is opening; do not invent amounts.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "transactionId": {
+            "type": "string",
+            "description": "The transaction id to highlight (numeric ids as strings are fine)."
+          },
+          "date": { "type": "string", "description": "Optional YYYY-MM-DD of the transaction. Strongly preferred when known so the correct day opens." }
+        },
+        "required": ["transactionId"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "navigateTo",
+      "description": "NON-WRITING UI action: navigates the Keacast app to a main screen. Use when the user asks to go to a page IN THE APP (e.g. 'go to insights', 'open my profile', 'take me to FAQ', 'open satellite accounts'). Allowed routes: /calendar, /insights, /profile, /settings, /financial-feed (or /feed), /recurring, /faq, /satellite, /subscriptions. Briefly tell the user you are navigating; do not invent page contents. Prefer in-app routes over public /features/... marketing pages.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "route": {
+            "type": "string",
+            "description": "App route to open.",
+            "enum": ["/calendar", "/insights", "/profile", "/settings", "/financial-feed", "/feed", "/recurring", "/faq", "/satellite", "/subscriptions"]
+          }
+        },
+        "required": ["route"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "selectAccount",
+      "description": "NON-WRITING UI action: switches the app's currently selected account. Use when the user clearly asks to change/switch accounts IN THE APP. IMPORTANT: 'account number 14' / 'open account #14' means list position #14 in AVAILABLE ACCOUNTS (accountNumber), NOT database id 14. Match spoken/typed names against accountname OR bankaccount_name while IGNORING emoji characters. If ambiguous, ask which first. If no target is given, list AVAILABLE ACCOUNTS and ask. Returns NO balances — briefly confirm the switch; do not invent the new account's data.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "accountNumber": {
+            "type": "integer",
+            "description": "1-based position in AVAILABLE ACCOUNTS (#N). Use this when the user says 'account number N' / 'the Nth account' / 'open account #N'."
+          },
+          "accountId": {
+            "type": "string",
+            "description": "Database account id from AVAILABLE ACCOUNTS (id …). Prefer accountNumber for list-position requests."
+          },
+          "accountName": {
+            "type": "string",
+            "description": "Optional name hint (emoji optional; matching ignores emoji). May be accountname or bankaccount_name."
+          }
+        },
+        "required": []
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "deleteTransaction",
+      "description": "Deletes a FORECASTED transaction (or a whole recurring series) from the user's account. This writes real data and is confirm-gated in code: first FIND the transaction (check the RECENT WRITES THIS SESSION block for ids of transactions you just created, else look it up via getUpcomingTransactions with a date window around the date the user mentioned, or getRecurringForecasts), show the user exactly what you found (title, amount, date), and — if it is recurring — ask whether to delete just that occurrence or the entire series. Only after the user explicitly confirms (call confirmTransaction) call this tool. Use scope 'single' with transactionid for one occurrence; scope 'group' with groupid to delete every occurrence of the series. Never claim a transaction doesn't exist until a lookup with a correct date window returned no match. Only forecasted transactions (forecast_type 'F') can be deleted — actual transactions ('A') cannot.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "transactionid": { "type": "number", "description": "The id of the forecasted transaction occurrence to delete (required for scope 'single')." },
+          "scope": { "type": "string", "enum": ["single", "group"], "description": "'single' (default) deletes one occurrence by transactionid; 'group' deletes the ENTIRE recurring series by groupid." },
+          "groupid": { "type": "string", "description": "The recurring series' group id (required for scope 'group'). Found on transactions returned by the read tools and in RECENT WRITES." }
+        },
+        "required": []
+      }
+    }
+  }
+]
