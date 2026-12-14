@@ -12,7 +12,15 @@ function buildPinoCustomProps(req) {
 const logger = pinoHttp({
   // redact secrets in logs
   redact: {
-    paths: ['req.headers.authorization', 'req.body.password', 'req.body.token', 'req.body.access_token'],
+    paths: [
+      'req.headers.authorization',
+      'req.body.password',
+      'req.body.token',
+      'req.body.access_token',
+      'req.body.ocrLines',
+      'req.body.localExtraction',
+      'req.body.eligibleCategories',
+    ],
     remove: true
   },
   customLogLevel: (req, res, err) => {

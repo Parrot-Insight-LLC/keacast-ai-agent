@@ -56,7 +56,9 @@ utils\                 # tokenUtils.js
 ```
 
 Key endpoints (from `app.js`): `GET /health`, `POST /api/auth/login`, `POST /api/agent/chat`,
-`POST /api/agent/summarize`, `DELETE /api/agent/clear-history`, and the `/api/cache/*` admin/cache routes.
+`POST /api/agent/receipt/extract` (advisory receipt JSON; `cashflowAuth` required; see
+`docs/RECEIPT_EXTRACT.md`), `POST /api/agent/summarize`, `DELETE /api/agent/clear-history`,
+and the `/api/cache/*` admin/cache routes.
 
 ## Configuration (env — see `deployment.env.example`)
 
