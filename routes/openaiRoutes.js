@@ -5,12 +5,14 @@ const {redisTest} = require('../controllers/openaiController');
 const { cashflowAuth } = require('../middleware/cashflowAuth');
 const { requireSelfUser, requireLegacyAccount, requireSelfHistory } = require('../middleware/legacyReadAccess');
 const { sanitizeAccounts } = require('../services/legacyReadAuthorization');
+const { extractReceipt } = require('../controllers/receiptExtract.controller');
 
 const requireCashflowUser = cashflowAuth();
 const requireActiveCashflowSession = cashflowAuth({ requireActiveSession: true });
 
 // Chat and analysis endpoints
 router.post('/chat', requireCashflowUser, chat);
+router.post('/receipt/extract', requireCashflowUser, extractReceipt);
 router.post('/summarize', requireCashflowUser, requireSelfHistory, analyzeTransactions);
 router.post('/auto-categorize', autoCategorizeTransaction);
 // Evicts the Redis cache for a single transaction — call when a user overrides

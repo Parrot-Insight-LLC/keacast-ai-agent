@@ -63,6 +63,7 @@ const suites = [
   './keaWriteCommitAck.test.js',
   './keaWriteIdentity.test.js',
   './keaPhase12.test.js',
+  './receiptExtract.test.js',
 ];
 
 async function main() {

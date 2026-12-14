@@ -49,6 +49,7 @@ app.get('/health', (req, res) => {
 // Apply stricter limit on LLM-intensive endpoints
 app.use('/api/agent/chat', sensitiveLimiter);
 app.use('/api/agent/summarize', sensitiveLimiter);
+app.use('/api/agent/receipt/extract', sensitiveLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/agent', openaiRoutes);
 app.use('/api/cache', cacheRoutes);
@@ -72,6 +73,7 @@ app.get('/', (req, res) => {
       agent: {
         summarize: 'POST /api/agent/summarize',
         chat: 'POST /api/agent/chat',
+        receiptExtract: 'POST /api/agent/receipt/extract',
         clearHistory: 'DELETE /api/agent/clear-history',
         testRedis: 'GET /api/agent/test-redis',
         summarization: 'POST /api/agent/summarization'

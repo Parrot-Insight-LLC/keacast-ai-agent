@@ -1,0 +1,106 @@
+'use strict';
+
+const { assertReceiptAiEntitlement } = require('../services/receiptExtract.entitlement');
+const { acquireReceiptExtractQuota } = require('../services/receiptExtract.quota');
+const { extractReceiptAdvisory } = require('../services/receiptExtract.service');
+
+function envInt(name, fallback) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function logSafe(message, extra) {
+  console.log('[receipt-extract]', message, extra && typeof extra === 'object' ? extra : {});
+}
+
+function errorPayload(err, requestId) {
+  return {
+    error: err.message || 'Receipt extraction failed',
+    code: err.code || 'RECEIPT_EXTRACT_FAILED',
+    requestId: requestId || null,
+  };
+}
+
+function createReceiptExtractHandler(deps = {}) {
+  return async function extractReceipt(req, res) {
+    const requestId = req.id || null;
+    const userId = req.cashflowUser && req.cashflowUser.id;
+    let quota = null;
+    try {
+      if (!userId) {
+        return res.status(401).json({ error: 'Unauthorized', code: 'UNAUTHORIZED', requestId });
+      }
+
+      const queryFn = deps.queryFn || require('../services/db').query;
+      await assertReceiptAiEntitlement(userId, queryFn);
+
+      const redis = deps.redis !== undefined
+        ? deps.redis
+        : require('../services/redisService');
+      quota = await acquireReceiptExtractQuota(userId, redis);
+
+      const queryAzure = deps.queryAzure || require('../services/openaiService').queryAzureOpenAI;
+      const deadlineMs = envInt('RECEIPT_EXTRACT_DEADLINE_MS', 12000);
+      const work = extractReceiptAdvisory(req.body, {
+        queryAzure,
+        requestId,
+        recordUsage: deps.recordUsage || ((ms, usage) => {
+          logSafe('azure-usage', {
+            requestId,
+            durationMs: ms,
+            prompt_tokens: usage && usage.prompt_tokens,
+            completion_tokens: usage && usage.completion_tokens,
+            total_tokens: usage && usage.total_tokens,
+          });
+        }),
+      });
+
+      const result = await Promise.race([
+        work,
+        new Promise((_, reject) => {
+          const timer = setTimeout(() => {
+            const error = new Error('Receipt AI deadline exceeded');
+            error.code = 'TIMEOUT';
+            error.status = 504;
+            reject(error);
+          }, deadlineMs);
+          if (typeof timer.unref === 'function') {
+            timer.unref();
+          }
+        }),
+      ]);
+
+      logSafe('ok', {
+        requestId,
+        durationMs: result.durationMs,
+        lineCount: result.lineCount,
+        itemCount: result.extraction && result.extraction.items
+          ? result.extraction.items.length
+          : 0,
+      });
+      return res.status(200).json({
+        success: true,
+        data: result.extraction,
+      });
+    } catch (err) {
+      const status = err.status || 500;
+      logSafe('error', {
+        requestId,
+        code: err.code || 'RECEIPT_EXTRACT_FAILED',
+        status,
+      });
+      return res.status(status).json(errorPayload(err, requestId));
+    } finally {
+      if (quota && typeof quota.release === 'function') {
+        try {
+          await quota.release();
+        } catch (_e) { /* ignore */ }
+      }
+    }
+  };
+}
+
+module.exports = {
+  createReceiptExtractHandler,
+  extractReceipt: createReceiptExtractHandler(),
+};
