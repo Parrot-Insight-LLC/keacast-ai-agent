@@ -3,10 +3,19 @@
 const { RECEIPT_EXTRACT_SYSTEM_PROMPT } = require('./receiptExtract.prompt');
 const { minimizeReceiptExtractRequest } = require('./receiptExtract.sanitize');
 const { validateReceiptExtractResponse } = require('./receiptExtract.validate');
+const {
+  VISUAL_EVIDENCE_IDS,
+  peelImageFromBody,
+  sanitizeReceiptImage,
+  isVisionUnsupportedError,
+  receiptExtractVisionDeployment,
+} = require('./receiptExtract.image');
 
 const MAX_PAYLOAD_BYTES = Number(process.env.RECEIPT_EXTRACT_MAX_BYTES) || 24000;
 const MAX_TOKENS = Number(process.env.RECEIPT_EXTRACT_MAX_TOKENS) || 900;
 const AZURE_TIMEOUT_MS = Number(process.env.RECEIPT_EXTRACT_AZURE_TIMEOUT_MS) || 10000;
+const VISION_TIMEOUT_MS = Number(process.env.RECEIPT_EXTRACT_VISION_AZURE_TIMEOUT_MS) || 20000;
+const VISION_MAX_TOKENS = Number(process.env.RECEIPT_EXTRACT_VISION_MAX_TOKENS) || 1200;
 
 function moneyTokensForCents(cents) {
   const abs = Math.abs(Number(cents));
@@ -19,8 +28,15 @@ function moneyTokensForCents(cents) {
   return [dollars, `$${dollars}`, compact, whole];
 }
 
-function evidenceSupportsCents(linesById, refs, cents) {
+function refsAreVisual(refs) {
+  return (refs || []).some((id) => VISUAL_EVIDENCE_IDS.includes(String(id)));
+}
+
+function evidenceSupportsCents(linesById, refs, cents, hasImage) {
   if (cents === null || cents === undefined) {
+    return true;
+  }
+  if (hasImage && refsAreVisual(refs)) {
     return true;
   }
   const tokens = moneyTokensForCents(cents);
@@ -30,17 +46,22 @@ function evidenceSupportsCents(linesById, refs, cents) {
 
 function stripUnsupportedMoney(validated, request) {
   const linesById = new Map((request.ocrLines || []).map((line) => [line.id, line.text]));
+  const hasImage = request && request.hasImage === true;
   const warnings = Array.isArray(validated.warnings) ? validated.warnings.slice() : [];
   const items = [];
   for (const item of validated.items || []) {
     const refs = item.evidenceRefs || [];
     let unit = item.unitAmountCents;
     let ext = item.extendedAmountCents;
-    if (!evidenceSupportsCents(linesById, refs, unit)) {
+    if (item.priceSource === 'estimated') {
+      warnings.push('estimated-price-rejected');
+      continue;
+    }
+    if (!evidenceSupportsCents(linesById, refs, unit, hasImage)) {
       warnings.push('unsupported-unit-price');
       unit = null;
     }
-    if (!evidenceSupportsCents(linesById, refs, ext)) {
+    if (!evidenceSupportsCents(linesById, refs, ext, hasImage)) {
       warnings.push('unsupported-extended-price');
       ext = null;
     }
@@ -67,7 +88,7 @@ function stripUnsupportedMoney(validated, request) {
   const next = { ...validated, items, warnings };
   for (const [field, cents] of Object.entries(fieldMap)) {
     const refs = fieldEvidence[field] || [];
-    if (cents !== null && !evidenceSupportsCents(linesById, refs, cents)) {
+    if (cents !== null && !evidenceSupportsCents(linesById, refs, cents, hasImage)) {
       warnings.push(`unsupported-${field}`);
       next[field] = null;
       if (!next.unresolvedFields.includes(field)) {
@@ -79,6 +100,75 @@ function stripUnsupportedMoney(validated, request) {
   return next;
 }
 
+function buildExtractMessages(request, image) {
+  const system = { role: 'system', content: RECEIPT_EXTRACT_SYSTEM_PROMPT };
+  const json = JSON.stringify(request);
+  if (!image) {
+    return [system, { role: 'user', content: json }];
+  }
+  return [
+    system,
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: json },
+        {
+          type: 'image_url',
+          image_url: {
+            url: `data:${image.mimeType};base64,${image.data}`,
+            detail: 'high',
+          },
+        },
+      ],
+    },
+  ];
+}
+
+function mapAzureFailure(err) {
+  const error = new Error('Azure receipt extraction failed');
+  error.code = err && err.code === 'ECONNABORTED' ? 'TIMEOUT' : 'AZURE_FAILURE';
+  error.status = error.code === 'TIMEOUT' ? 504 : 502;
+  error.cause = err;
+  return error;
+}
+
+function azureOptions({ vision, requestId }) {
+  return {
+    tools: null,
+    tool_choice: undefined,
+    temperature: 0,
+    max_tokens: vision ? VISION_MAX_TOKENS : MAX_TOKENS,
+    timeout: vision ? VISION_TIMEOUT_MS : AZURE_TIMEOUT_MS,
+    response_format: { type: 'json_object' },
+    requestId: requestId || null,
+    deployment: vision ? receiptExtractVisionDeployment() : undefined,
+  };
+}
+
+async function queryExtractAzure(queryAzure, request, image, requestId) {
+  const vision = !!image;
+  try {
+    return {
+      azure: await queryAzure(buildExtractMessages(request, image), azureOptions({ vision, requestId })),
+      usedVision: vision,
+      fallback: null,
+    };
+  } catch (err) {
+    if (vision && isVisionUnsupportedError(err)) {
+      try {
+        const azure = await queryAzure(
+          buildExtractMessages(request, null),
+          azureOptions({ vision: false, requestId })
+        );
+        return { azure, usedVision: false, fallback: 'vision-unavailable-text-fallback' };
+      } catch (fallbackErr) {
+        throw mapAzureFailure(fallbackErr);
+      }
+    }
+    throw mapAzureFailure(err);
+  }
+}
+
 async function extractReceiptAdvisory(body, deps = {}) {
   const queryAzure = deps.queryAzure;
   if (typeof queryAzure !== 'function') {
@@ -88,7 +178,8 @@ async function extractReceiptAdvisory(body, deps = {}) {
     throw error;
   }
 
-  const rawSize = Buffer.byteLength(JSON.stringify(body || {}), 'utf8');
+  const { jsonBody, imageRaw } = peelImageFromBody(body);
+  const rawSize = Buffer.byteLength(JSON.stringify(jsonBody || {}), 'utf8');
   if (rawSize > MAX_PAYLOAD_BYTES) {
     const error = new Error('Request too large');
     error.code = 'PAYLOAD_TOO_LARGE';
@@ -96,7 +187,7 @@ async function extractReceiptAdvisory(body, deps = {}) {
     throw error;
   }
 
-  const minimized = minimizeReceiptExtractRequest(body);
+  const minimized = minimizeReceiptExtractRequest(jsonBody);
   if (minimized.skipAi) {
     const error = new Error('Receipt text could not be safely minimized');
     error.code = 'SENSITIVE_CONTENT';
@@ -104,7 +195,12 @@ async function extractReceiptAdvisory(body, deps = {}) {
     throw error;
   }
   const request = minimized.payload;
-  if (!request.ocrLines.length) {
+  const sanitizedImage = sanitizeReceiptImage(imageRaw, deps.env || process.env);
+  const image = sanitizedImage.image;
+  if (image) {
+    request.hasImage = true;
+  }
+  if (!request.ocrLines.length && !image) {
     const error = new Error('No OCR lines to interpret');
     error.code = 'INVALID_REQUEST';
     error.status = 400;
@@ -112,36 +208,14 @@ async function extractReceiptAdvisory(body, deps = {}) {
   }
 
   const started = Date.now();
-  let azure;
-  try {
-    azure = await queryAzure(
-      [
-        { role: 'system', content: RECEIPT_EXTRACT_SYSTEM_PROMPT },
-        { role: 'user', content: JSON.stringify(request) },
-      ],
-      {
-        tools: null,
-        tool_choice: undefined,
-        temperature: 0,
-        max_tokens: MAX_TOKENS,
-        timeout: AZURE_TIMEOUT_MS,
-        response_format: { type: 'json_object' },
-        requestId: deps.requestId || null,
-      }
-    );
-  } catch (err) {
-    const error = new Error('Azure receipt extraction failed');
-    error.code = err.code === 'ECONNABORTED' ? 'TIMEOUT' : 'AZURE_FAILURE';
-    error.status = error.code === 'TIMEOUT' ? 504 : 502;
-    error.cause = err;
-    throw error;
-  }
+  const queried = await queryExtractAzure(queryAzure, request, image, deps.requestId || null);
+  const azure = queried.azure;
 
   const usage = azure && azure.usage ? azure.usage : null;
   if (typeof deps.recordUsage === 'function') {
     try {
       deps.recordUsage(Date.now() - started, usage);
-    } catch (_e) { /* never log receipt text */ }
+    } catch (_e) { /* never log receipt text or images */ }
   }
 
   const content = azure && azure.choices && azure.choices[0] && azure.choices[0].message
@@ -173,12 +247,25 @@ async function extractReceiptAdvisory(body, deps = {}) {
     throw error;
   }
 
+  const extraction = stripUnsupportedMoney(validated.value, request);
+  const extraWarnings = [];
+  if (queried.fallback) {
+    extraWarnings.push(queried.fallback);
+  }
+  if (!image && sanitizedImage.reason && sanitizedImage.reason !== 'absent') {
+    extraWarnings.push(`${sanitizedImage.reason}-text-fallback`);
+  }
+  if (extraWarnings.length) {
+    extraction.warnings = [...new Set((extraction.warnings || []).concat(extraWarnings))].slice(0, 12);
+  }
+
   return {
-    extraction: stripUnsupportedMoney(validated.value, request),
+    extraction,
     usage,
     durationMs: Date.now() - started,
     lineCount: request.ocrLines.length,
     categoryCount: request.eligibleCategories.length,
+    usedVision: queried.usedVision === true,
   };
 }
 

@@ -75,17 +75,40 @@ function sanitizeCategories(categories) {
   })).filter((row) => row.name);
 }
 
+const LOCAL_ITEM_KINDS = new Set(['product', 'tax', 'discount', 'gratuity', 'service_charge', 'other']);
+
+function sanitizeShoppingListItems(items) {
+  const input = Array.isArray(items) ? items.slice(0, MAX_ITEMS) : [];
+  return input.map((row) => {
+    const sourceRaw = String(row && row.source || '');
+    const source = sourceRaw === 'receipt' || sourceRaw === 'manual' || sourceRaw === 'planned'
+      ? sourceRaw
+      : undefined;
+    return {
+      title: String(row && row.title || '').slice(0, 120).trim(),
+      quantity: finiteOrNull(row && row.quantity),
+      amountCents: centsOrNull(row && row.amountCents),
+      received: row && row.received === true,
+      ...(source ? { source } : {}),
+    };
+  }).filter((row) => row.title);
+}
+
 function sanitizeLocalItems(items) {
   const input = Array.isArray(items) ? items.slice(0, MAX_ITEMS) : [];
-  return input.map((row) => ({
-    title: String(row && row.title || '').slice(0, 120).trim(),
-    quantity: finiteOrNull(row && row.quantity),
-    unitAmountCents: finiteOrNull(row && row.unitAmountCents),
-    extendedAmountCents: finiteOrNull(row && row.extendedAmountCents),
-    evidenceRefs: Array.isArray(row && row.evidenceRefs)
-      ? row.evidenceRefs.map((id) => String(id).slice(0, 12)).slice(0, 8)
-      : [],
-  })).filter((row) => row.title);
+  return input.map((row) => {
+    const kindRaw = String(row && row.kind || '');
+    return {
+      title: String(row && row.title || '').slice(0, 120).trim(),
+      quantity: finiteOrNull(row && row.quantity),
+      unitAmountCents: finiteOrNull(row && row.unitAmountCents),
+      extendedAmountCents: finiteOrNull(row && row.extendedAmountCents),
+      ...(LOCAL_ITEM_KINDS.has(kindRaw) ? { kind: kindRaw } : {}),
+      evidenceRefs: Array.isArray(row && row.evidenceRefs)
+        ? row.evidenceRefs.map((id) => String(id).slice(0, 12)).slice(0, 8)
+        : [],
+    };
+  }).filter((row) => row.title);
 }
 
 function finiteOrNull(value) {
@@ -135,6 +158,8 @@ function minimizeReceiptExtractRequest(body) {
       itemizationComplete: local.itemizationComplete === true,
     },
     eligibleCategories: sanitizeCategories(raw.eligibleCategories),
+    shoppingListItems: sanitizeShoppingListItems(raw.shoppingListItems),
+    hasImage: false,
   };
   return { skipAi: false, reason: skippedSensitive ? 'redacted' : null, payload };
 }

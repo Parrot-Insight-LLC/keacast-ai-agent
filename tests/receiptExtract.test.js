@@ -12,6 +12,7 @@ const { extractReceiptAdvisory } = require('../services/receiptExtract.service')
 const { minimizeReceiptExtractRequest } = require('../services/receiptExtract.sanitize');
 const { validateReceiptExtractResponse } = require('../services/receiptExtract.validate');
 const { RECEIPT_EXTRACT_SYSTEM_PROMPT } = require('../services/receiptExtract.prompt');
+const { sanitizeReceiptImage, peelImageFromBody } = require('../services/receiptExtract.image');
 
 const SECRET = 'receipt-extract-test-secret';
 
@@ -176,6 +177,32 @@ async function run() {
     eligibleCategories: [],
   });
   check('emails are redacted', email.payload.ocrLines[0].text.includes('[redacted-email]'));
+
+  const withKind = minimizeReceiptExtractRequest({
+    ocrLines: [
+      { id: 'L1', text: 'Nachos' },
+      { id: 'L2', text: '$14.95' },
+      { id: 'L3', text: 'Sales Tax 0.90' },
+    ],
+    localExtraction: {
+      items: [
+        { title: 'Nachos', kind: 'product', extendedAmountCents: 1495 },
+        { title: 'Sales Tax', kind: 'tax', extendedAmountCents: 90 },
+      ],
+    },
+    eligibleCategories: [],
+  });
+  check(
+    'local item kinds are preserved so Azure sees OCR plus parser hints',
+    withKind.payload.localExtraction.items[0].kind === 'product'
+      && withKind.payload.localExtraction.items[1].kind === 'tax'
+      && withKind.payload.ocrLines.some((line) => line.text === '$14.95')
+  );
+  check(
+    'prompt treats OCR lines as evidence and allows visual recovery',
+    RECEIPT_EXTRACT_SYSTEM_PROMPT.includes('ocrLines are evidence when present')
+      && RECEIPT_EXTRACT_SYSTEM_PROMPT.includes('hasImage is true')
+  );
 
   section('receiptExtract response validation');
 
@@ -354,6 +381,132 @@ async function run() {
   })();
   check('invalid request structure is rejected', invalidStruct);
 
+  section('receiptExtract multimodal vision (mocked, fail-closed)');
+
+  const tinyJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+  const visionBody = sampleBody({
+    image: { mimeType: 'image/jpeg', data: tinyJpeg },
+  });
+
+  process.env.RECEIPT_EXTRACT_VISION_ENABLED = 'false';
+  const visionOff = sanitizeReceiptImage(visionBody.image);
+  check('vision image is ignored when RECEIPT_EXTRACT_VISION_ENABLED is not true', visionOff.image === null && visionOff.reason === 'vision-disabled');
+
+  const peeled = peelImageFromBody(visionBody);
+  check('image bytes are peeled from the JSON size check', !peeled.jsonBody.image && peeled.imageRaw && peeled.imageRaw.data === tinyJpeg);
+
+  process.env.RECEIPT_EXTRACT_VISION_ENABLED = 'true';
+  process.env.RECEIPT_EXTRACT_VISION_DEPLOYMENT = 'gpt-4o-receipt';
+  const visionOn = sanitizeReceiptImage({ mimeType: 'image/jpeg', data: tinyJpeg });
+  check('bounded jpeg with matching magic bytes is accepted when vision is enabled', visionOn.image && visionOn.image.mimeType === 'image/jpeg');
+
+  const pngRejected = sanitizeReceiptImage({ mimeType: 'image/jpeg', data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64') });
+  check('magic-byte mismatch is rejected', pngRejected.image === null && pngRejected.reason === 'magic-mismatch');
+
+  let visionArgs = null;
+  const visionResult = await extractReceiptAdvisory(visionBody, {
+    queryAzure: async (messages, options) => {
+      visionArgs = { messages, options };
+      return azureJson(validExtraction({
+        items: [{
+          title: 'Nachos',
+          kind: 'product',
+          unitAmountCents: 1495,
+          extendedAmountCents: 1495,
+          priceSource: 'visual',
+          evidenceRefs: ['IMG'],
+        }],
+        fieldEvidence: { amountCents: ['IMG'] },
+        amountCents: 1585,
+      }));
+    },
+  });
+  const userContent = visionArgs.messages[1].content;
+  check(
+    'vision Azure call uses image_url plus json_object and optional vision deployment',
+    Array.isArray(userContent)
+      && userContent.some((part) => part.type === 'image_url')
+      && visionArgs.options.tools === null
+      && visionArgs.options.response_format.type === 'json_object'
+      && visionArgs.options.deployment === 'gpt-4o-receipt'
+  );
+  check('visual-only prices are kept when IMG evidence is present', visionResult.extraction.items.some((item) => item.extendedAmountCents === 1495));
+  check('chat default deployment is not used for the vision call', visionArgs.options.deployment === 'gpt-4o-receipt');
+
+  const emptyOcrVision = await extractReceiptAdvisory({
+    schemaVersion: 1,
+    locale: 'en-US',
+    ocrLines: [],
+    localExtraction: { items: [], unresolvedFields: ['items'], itemizationComplete: false },
+    eligibleCategories: [],
+    image: { mimeType: 'image/jpeg', data: tinyJpeg },
+  }, {
+    queryAzure: async () => azureJson(validExtraction({
+      categoryRef: null,
+      items: [{
+        title: 'Burger',
+        kind: 'product',
+        unitAmountCents: 899,
+        extendedAmountCents: 899,
+        priceSource: 'visual',
+        evidenceRefs: ['visual'],
+      }],
+      fieldEvidence: { amountCents: ['visual'] },
+      amountCents: 899,
+    })),
+  });
+  check('empty OCR is allowed when a validated image is present', emptyOcrVision.extraction.items[0].title === 'Burger');
+
+  let fallbackArgs = [];
+  const fallback = await extractReceiptAdvisory(visionBody, {
+    queryAzure: async (messages, options) => {
+      fallbackArgs.push({ messages, options });
+      if (fallbackArgs.length === 1) {
+        const err = new Error('vision unsupported');
+        err.response = { status: 400, data: { error: { message: 'This model does not support image content parts' } } };
+        throw err;
+      }
+      return azureJson(validExtraction());
+    },
+  });
+  check(
+    'unsupported vision deployment falls back to text-only on the default chat deployment',
+    fallbackArgs.length === 2
+      && fallbackArgs[1].options.deployment === undefined
+      && !Array.isArray(fallbackArgs[1].messages[1].content)
+      && fallback.extraction.warnings.includes('vision-unavailable-text-fallback')
+  );
+
+  const estimatedDropped = await extractReceiptAdvisory(visionBody, {
+    queryAzure: async () => azureJson(validExtraction({
+      items: [{
+        title: 'Mystery soda',
+        kind: 'product',
+        unitAmountCents: 199,
+        extendedAmountCents: 199,
+        priceSource: 'estimated',
+        evidenceRefs: ['IMG'],
+      }],
+    })),
+  });
+  check('estimated prices are not treated as receipt amounts', !estimatedDropped.extraction.items.some((item) => item.title === 'Mystery soda'));
+
+  process.env.RECEIPT_EXTRACT_VISION_ENABLED = 'false';
+  delete process.env.RECEIPT_EXTRACT_VISION_DEPLOYMENT;
+  const disabledFallback = await extractReceiptAdvisory(visionBody, {
+    queryAzure: async (messages) => {
+      check('vision-disabled requests stay text-only', !Array.isArray(messages[1].content));
+      return azureJson(validExtraction());
+    },
+  });
+  check('vision-disabled image is ignored with a text fallback warning', disabledFallback.extraction.warnings.includes('vision-disabled-text-fallback'));
+
+  const loggingSrcVision = fs.readFileSync(path.join(__dirname, '..', 'middleware', 'logging.js'), 'utf8');
+  check('pino redacts image payloads', /req\.body\.image/.test(loggingSrcVision));
+
+  const openaiSrcVision = fs.readFileSync(path.join(__dirname, '..', 'services', 'openaiService.js'), 'utf8');
+  check('queryAzureOpenAI still accepts an optional per-call deployment', /deployment/.test(openaiSrcVision));
+
   section('receiptExtract HTTP handler');
 
   const token = jwt.sign({ username: 'owner', id: 9 }, SECRET, { expiresIn: '1h' });
@@ -441,7 +594,7 @@ async function run() {
   check('no transaction-write tools in receipt service', /tools:\s*null/.test(serviceSrc) && !/createTransaction/.test(serviceSrc));
 
   const loggingSrc = fs.readFileSync(path.join(__dirname, '..', 'middleware', 'logging.js'), 'utf8');
-  check('pino redacts ocrLines', /req\.body\.ocrLines/.test(loggingSrc));
+  check('pino redacts ocrLines', /req\.body\.ocrLines/.test(loggingSrc) && /req\.body\.image/.test(loggingSrc));
 
   const quota = await acquireReceiptExtractQuota(1, mockRedis());
   check('quota does not store payload keys', quota.dailyUsed === 1 && typeof quota.release === 'function');

@@ -1,5 +1,7 @@
 'use strict';
 
+const { VISUAL_EVIDENCE_IDS } = require('./receiptExtract.image');
+
 const ITEM_KINDS = new Set([
   'product',
   'tax',
@@ -8,6 +10,7 @@ const ITEM_KINDS = new Set([
   'service_charge',
   'other',
 ]);
+const PRICE_SOURCES = new Set(['ocr', 'visual', 'derived', 'estimated', 'unresolved']);
 const TX_TYPES = new Set(['expense', 'income']);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ITEMS = 40;
@@ -60,6 +63,9 @@ function validateReceiptExtractResponse(raw, request) {
     return { ok: false, errors: ['unexpected-executable-actions'], value: null };
   }
   const allowedIds = new Set((request.ocrLines || []).map((line) => line.id));
+  if (request && request.hasImage) {
+    VISUAL_EVIDENCE_IDS.forEach((id) => allowedIds.add(id));
+  }
   const allowedCats = new Set((request.eligibleCategories || []).map((c) => c.ref));
 
   const itemsIn = Array.isArray(raw.items) ? raw.items : [];
@@ -84,12 +90,17 @@ function validateReceiptExtractResponse(raw, request) {
     if (!isNullish(qty) && (typeof qty !== 'number' || !Number.isFinite(qty) || qty <= 0)) {
       errors.push(`invalid-item-qty-${index}`);
     }
+    const priceSourceRaw = item.priceSource == null ? null : String(item.priceSource);
+    if (priceSourceRaw && !PRICE_SOURCES.has(priceSourceRaw)) {
+      errors.push(`invalid-item-${index}-price-source`);
+    }
     return {
       title: title || 'Item',
       quantity: isNullish(qty) ? null : qty,
       unitAmountCents: integerCentsOrNull(item.unitAmountCents, `item-${index}-unit`, errors),
       extendedAmountCents: integerCentsOrNull(item.extendedAmountCents, `item-${index}-ext`, errors),
       kind: ITEM_KINDS.has(kind) ? kind : 'other',
+      priceSource: PRICE_SOURCES.has(priceSourceRaw) ? priceSourceRaw : null,
       evidenceRefs: evidenceRefs(item.evidenceRefs, allowedIds, errors, `item-${index}`),
     };
   }).filter(Boolean);

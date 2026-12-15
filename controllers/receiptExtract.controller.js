@@ -40,7 +40,12 @@ function createReceiptExtractHandler(deps = {}) {
       quota = await acquireReceiptExtractQuota(userId, redis);
 
       const queryAzure = deps.queryAzure || require('../services/openaiService').queryAzureOpenAI;
-      const deadlineMs = envInt('RECEIPT_EXTRACT_DEADLINE_MS', 12000);
+      const { isReceiptExtractVisionEnabled } = require('../services/receiptExtract.image');
+      const hasImage = !!(req.body && (req.body.image || req.body.receiptImage));
+      const visionDeadline = hasImage && isReceiptExtractVisionEnabled()
+        ? envInt('RECEIPT_EXTRACT_VISION_DEADLINE_MS', 25000)
+        : envInt('RECEIPT_EXTRACT_DEADLINE_MS', 12000);
+      const deadlineMs = visionDeadline;
       const work = extractReceiptAdvisory(req.body, {
         queryAzure,
         requestId,

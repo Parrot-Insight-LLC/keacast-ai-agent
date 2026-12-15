@@ -56,8 +56,10 @@ utils\                 # tokenUtils.js
 ```
 
 Key endpoints (from `app.js`): `GET /health`, `POST /api/auth/login`, `POST /api/agent/chat`,
-`POST /api/agent/receipt/extract` (advisory receipt JSON; `cashflowAuth` required; see
-`docs/RECEIPT_EXTRACT.md`), `POST /api/agent/summarize`, `DELETE /api/agent/clear-history`,
+`POST /api/agent/receipt/extract` (advisory receipt JSON; `cashflowAuth` required; optional
+vision is fail-closed via `RECEIPT_EXTRACT_VISION_ENABLED` and must not change
+`AZURE_OPENAI_DEPLOYMENT`; see `docs/RECEIPT_EXTRACT.md`), `POST /api/agent/summarize`,
+`DELETE /api/agent/clear-history`,
 and the `/api/cache/*` admin/cache routes.
 
 ## Configuration (env — see `deployment.env.example`)

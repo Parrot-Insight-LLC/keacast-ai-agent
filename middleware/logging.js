@@ -21,6 +21,9 @@ const logger = pinoHttp({
       'req.body.ocrLines',
       'req.body.localExtraction',
       'req.body.eligibleCategories',
+      'req.body.shoppingListItems',
+      'req.body.image',
+      'req.body.receiptImage',
     ],
     remove: true
   },
