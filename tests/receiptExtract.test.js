@@ -541,6 +541,15 @@ async function run() {
     const res = mockRes();
     await handler(reqHttp, res);
     check('valid structured extraction HTTP 200', res.statusCode === 200 && res.body.success === true && res.body.data.merchantName === 'Cafe');
+    check('HTTP 200 includes sanitized timing and token meta without extraction text',
+      res.body.meta
+      && typeof res.body.meta.durationMs === 'number'
+      && res.body.meta.usedVision === false
+      && res.body.meta.processingMode === 'text'
+      && res.body.meta.usage.promptTokens === 100
+      && res.body.meta.usage.totalTokens === 140
+      && !JSON.stringify(res.body.meta).includes('Nachos')
+      && !JSON.stringify(res.body.meta).includes('gpt-'));
   }
 
   const deniedHandler = createReceiptExtractHandler({

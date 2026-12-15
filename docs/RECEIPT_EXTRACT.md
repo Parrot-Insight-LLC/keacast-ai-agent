@@ -26,6 +26,9 @@ Uses existing `queryAzureOpenAI` with `tools: null`, `response_format: { type: j
 
 Token telemetry logs `prompt_tokens` / `completion_tokens` / `total_tokens` and duration.
 It does not log OCR text, merchant names, amounts, image bytes, or response bodies.
+Successful HTTP 200 responses include a sibling `meta` object with `durationMs`,
+`usedVision`, `processingMode` (`text` | `vision` | `text-fallback`), and token
+counts. Meta never includes deployment names, OCR text, or extraction bodies.
 
 ### Vision (optional, fail-closed)
 

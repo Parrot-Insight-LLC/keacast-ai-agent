@@ -82,10 +82,26 @@ function createReceiptExtractHandler(deps = {}) {
         itemCount: result.extraction && result.extraction.items
           ? result.extraction.items.length
           : 0,
+        usedVision: result.usedVision === true,
       });
+      const warnings = (result.extraction && result.extraction.warnings) || [];
+      const processingMode = result.usedVision === true
+        ? 'vision'
+        : (warnings.some((warning) => /text-fallback/.test(String(warning))) ? 'text-fallback' : 'text');
+      const usage = result.usage || {};
       return res.status(200).json({
         success: true,
         data: result.extraction,
+        meta: {
+          durationMs: result.durationMs,
+          usedVision: result.usedVision === true,
+          processingMode,
+          usage: {
+            promptTokens: Number.isFinite(usage.prompt_tokens) ? usage.prompt_tokens : null,
+            completionTokens: Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : null,
+            totalTokens: Number.isFinite(usage.total_tokens) ? usage.total_tokens : null,
+          },
+        },
       });
     } catch (err) {
       const status = err.status || 500;
