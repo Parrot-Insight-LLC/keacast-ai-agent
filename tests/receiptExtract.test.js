@@ -7,7 +7,7 @@ const { check, section } = require('./harness');
 const { cashflowAuth } = require('../middleware/cashflowAuth');
 const { createReceiptExtractHandler } = require('../controllers/receiptExtract.controller');
 const { assertReceiptAiEntitlement } = require('../services/receiptExtract.entitlement');
-const { acquireReceiptExtractQuota } = require('../services/receiptExtract.quota');
+const { acquireReceiptExtractQuota, utcDayKey, utcDailyReset } = require('../services/receiptExtract.quota');
 const { extractReceiptAdvisory } = require('../services/receiptExtract.service');
 const { minimizeReceiptExtractRequest } = require('../services/receiptExtract.sanitize');
 const { validateReceiptExtractResponse } = require('../services/receiptExtract.validate');
@@ -20,8 +20,10 @@ function mockRes() {
   return {
     statusCode: 200,
     body: null,
+    headers: {},
     status(code) { this.statusCode = code; return this; },
     json(body) { this.body = body; return this; },
+    set(name, value) { this.headers[name] = String(value); return this; },
   };
 }
 
@@ -577,8 +579,51 @@ async function run() {
     const second = mockRes();
     await quotaHandler({ id: 'r6', cashflowUser: { id: 9 }, body: sampleBody() }, second);
     check('rate limiting returns 429 after daily quota', first.statusCode === 200 && second.statusCode === 429);
+    check('daily 429 includes resetAt and limitKind',
+      second.body.code === 'RATE_LIMIT'
+      && second.body.limitKind === 'daily'
+      && /^\d{4}-\d{2}-\d{2}T/.test(String(second.body.resetAt || ''))
+      && second.body.requestId === 'r6'
+      && Number(second.headers['Retry-After']) > 0);
   }
   delete process.env.RECEIPT_EXTRACT_DAILY_LIMIT;
+
+  {
+    let unavailable = null;
+    try {
+      await acquireReceiptExtractQuota(1, null);
+    } catch (err) {
+      unavailable = err;
+    }
+    check('missing redis fails closed', unavailable && unavailable.code === 'RATE_LIMIT_UNAVAILABLE' && unavailable.status === 503);
+  }
+
+  {
+    const redis = mockRedis();
+    const firstQuota = await acquireReceiptExtractQuota(7, redis);
+    let concurrentErr = null;
+    try {
+      await acquireReceiptExtractQuota(7, redis);
+    } catch (err) {
+      concurrentErr = err;
+    }
+    const dailyKey = [...redis.store.keys()].find((key) => String(key).includes('quota:7:'));
+    check('concurrent overage does not consume extra daily quota',
+      firstQuota.dailyUsed === 1
+      && concurrentErr
+      && concurrentErr.code === 'CONCURRENT_LIMIT'
+      && concurrentErr.limitKind === 'concurrent'
+      && redis.store.get(dailyKey) === 1);
+  }
+
+  {
+    const now = Date.UTC(2026, 11, 16, 22, 0, 0);
+    const reset = utcDailyReset(now);
+    check('utc day key and reset are UTC midnight',
+      utcDayKey(now) === '2026-12-16'
+      && reset.resetAt === '2026-12-17T00:00:00.000Z'
+      && reset.retryAfterSeconds === 2 * 3600);
+  }
 
   {
     const logs = [];

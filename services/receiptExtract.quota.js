@@ -12,21 +12,44 @@ function utcDayKey(now) {
   return new Date(now).toISOString().slice(0, 10);
 }
 
+function utcDailyReset(now = Date.now()) {
+  const current = new Date(now);
+  const next = Date.UTC(
+    current.getUTCFullYear(),
+    current.getUTCMonth(),
+    current.getUTCDate() + 1,
+    0, 0, 0, 0
+  );
+  return {
+    resetAt: new Date(next).toISOString(),
+    retryAfterSeconds: Math.max(1, Math.ceil((next - now) / 1000)),
+  };
+}
+
+function rateLimitError(message, code, status, extra) {
+  const error = new Error(message);
+  error.code = code;
+  error.status = status;
+  if (extra && typeof extra === 'object') {
+    Object.assign(error, extra);
+  }
+  return error;
+}
+
 /**
  * Conservative per-user quota using Redis when available.
- * Never stores receipt text. Fail closed on Redis errors when Redis is required.
+ * Never stores receipt text. Fail closed when Redis is missing or errors.
+ * Daily keys are UTC calendar days. TTL is 24h from first increment; a new
+ * UTC date starts a new counter at midnight even if the previous key remains.
  */
 async function acquireReceiptExtractQuota(userId, redis, now = Date.now()) {
   const dailyMax = envInt('RECEIPT_EXTRACT_DAILY_LIMIT', DEFAULT_DAILY);
   const concurrentMax = envInt('RECEIPT_EXTRACT_CONCURRENT_LIMIT', DEFAULT_CONCURRENT);
   if (!redis || typeof redis.incr !== 'function') {
-    return {
-      release: async () => {},
-      dailyUsed: 1,
-      dailyMax,
-    };
+    throw rateLimitError('Rate limit unavailable', 'RATE_LIMIT_UNAVAILABLE', 503);
   }
   const day = utcDayKey(now);
+  const reset = utcDailyReset(now);
   const dailyKey = `receipt-extract:quota:${userId}:${day}`;
   const inflightKey = `receipt-extract:inflight:${userId}`;
   let dailyUsed;
@@ -36,20 +59,18 @@ async function acquireReceiptExtractQuota(userId, redis, now = Date.now()) {
       await redis.expire(dailyKey, 86400);
     }
   } catch (err) {
-    const error = new Error('Rate limit unavailable');
-    error.code = 'RATE_LIMIT_UNAVAILABLE';
-    error.status = 503;
-    error.cause = err;
-    throw error;
+    throw rateLimitError('Rate limit unavailable', 'RATE_LIMIT_UNAVAILABLE', 503, { cause: err });
   }
   if (dailyUsed > dailyMax) {
     try {
       await redis.decr(dailyKey);
     } catch (_e) { /* ignore */ }
-    const error = new Error('Receipt AI daily limit reached');
-    error.code = 'RATE_LIMIT';
-    error.status = 429;
-    throw error;
+    throw rateLimitError('Receipt AI daily limit reached', 'RATE_LIMIT', 429, {
+      limitKind: 'daily',
+      resetAt: reset.resetAt,
+      retryAfterSeconds: reset.retryAfterSeconds,
+      dailyMax,
+    });
   }
   let inflight;
   try {
@@ -59,25 +80,22 @@ async function acquireReceiptExtractQuota(userId, redis, now = Date.now()) {
     }
   } catch (err) {
     try { await redis.decr(dailyKey); } catch (_e) { /* ignore */ }
-    const error = new Error('Rate limit unavailable');
-    error.code = 'RATE_LIMIT_UNAVAILABLE';
-    error.status = 503;
-    error.cause = err;
-    throw error;
+    throw rateLimitError('Rate limit unavailable', 'RATE_LIMIT_UNAVAILABLE', 503, { cause: err });
   }
   if (inflight > concurrentMax) {
     try {
       await redis.decr(inflightKey);
       await redis.decr(dailyKey);
     } catch (_e) { /* ignore */ }
-    const error = new Error('Receipt AI is already in progress');
-    error.code = 'CONCURRENT_LIMIT';
-    error.status = 429;
-    throw error;
+    throw rateLimitError('Receipt AI is already in progress', 'CONCURRENT_LIMIT', 429, {
+      limitKind: 'concurrent',
+      retryAfterSeconds: 5,
+    });
   }
   return {
     dailyUsed,
     dailyMax,
+    resetAt: reset.resetAt,
     release: async () => {
       try {
         await redis.decr(inflightKey);
@@ -88,4 +106,6 @@ async function acquireReceiptExtractQuota(userId, redis, now = Date.now()) {
 
 module.exports = {
   acquireReceiptExtractQuota,
+  utcDayKey,
+  utcDailyReset,
 };

@@ -14,11 +14,21 @@ function logSafe(message, extra) {
 }
 
 function errorPayload(err, requestId) {
-  return {
+  const payload = {
     error: err.message || 'Receipt extraction failed',
     code: err.code || 'RECEIPT_EXTRACT_FAILED',
     requestId: requestId || null,
   };
+  if (err.limitKind) {
+    payload.limitKind = String(err.limitKind);
+  }
+  if (err.resetAt) {
+    payload.resetAt = String(err.resetAt);
+  }
+  if (Number.isFinite(err.retryAfterSeconds) && err.retryAfterSeconds > 0) {
+    payload.retryAfterSeconds = Math.floor(err.retryAfterSeconds);
+  }
+  return payload;
 }
 
 function createReceiptExtractHandler(deps = {}) {
@@ -105,10 +115,14 @@ function createReceiptExtractHandler(deps = {}) {
       });
     } catch (err) {
       const status = err.status || 500;
+      if (Number.isFinite(err.retryAfterSeconds) && err.retryAfterSeconds > 0 && typeof res.set === 'function') {
+        res.set('Retry-After', String(Math.floor(err.retryAfterSeconds)));
+      }
       logSafe('error', {
         requestId,
         code: err.code || 'RECEIPT_EXTRACT_FAILED',
         status,
+        limitKind: err.limitKind || null,
       });
       return res.status(status).json(errorPayload(err, requestId));
     } finally {

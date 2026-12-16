@@ -11,7 +11,13 @@ image analysis is fail-closed behind `RECEIPT_EXTRACT_VISION_ENABLED`.
 - `cashflowAuth()` is required (same JWT as `/api/agent/chat`).
 - `sensitiveLimiter` applies in `app.js`.
 - Per-user Redis quota: `RECEIPT_EXTRACT_DAILY_LIMIT` (default 20) and
-  `RECEIPT_EXTRACT_CONCURRENT_LIMIT` (default 1). Quota keys store counts only.
+  `RECEIPT_EXTRACT_CONCURRENT_LIMIT` (default 1). Keys are
+  `receipt-extract:quota:${userId}:${UTC-date}` and
+  `receipt-extract:inflight:${userId}`. Counts only. Missing Redis fails closed
+  (`RATE_LIMIT_UNAVAILABLE` 503). Daily 429 includes `limitKind: "daily"`,
+  `resetAt` (next UTC midnight ISO), and `retryAfterSeconds`. Concurrent 429
+  rolls back the daily increment. Conversational `/chat` does not share these
+  keys. Azure provider throttling is a different error path.
 - Fail-closed unless `RECEIPT_EXTRACT_ENABLED=true`.
 - Server-side entitlement: parameterized
   `SELECT subscription_level, subscription_status, subscription_source FROM users WHERE idusers = ?`.
